@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+coverage/
+
+# Mobile
+mobile/.expo/
+mobile/android/app/build/
+mobile/ios/Pods/
+
+# Generated
+server/prisma/generated/
+
+# IDE
+.vscode/
+.idea/

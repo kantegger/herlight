@@ -1,0 +1,20 @@
+{
+  "name": "herlight",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source real-time mutual aid safety platform",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r run lint",
+    "test": "pnpm -r run test",
+    "server:dev": "pnpm --filter server run dev",
+    "admin:dev": "pnpm --filter admin run dev"
+  }
+}

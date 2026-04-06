@@ -1,0 +1,277 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── User & Identity ──────────────────────────────────────────────────────────
+
+enum UserRole {
+  USER
+  ADMIN
+  AUDITOR
+}
+
+enum VerificationLevel {
+  BASIC       // Phone verified
+  VERIFIED    // Real-name verified
+  GUARANTEED  // Verified + guarantor
+}
+
+model User {
+  id                String            @id @default(cuid())
+  phone             String            @unique
+  passwordHash      String?
+  nickname          String
+  role              UserRole          @default(USER)
+  verificationLevel VerificationLevel @default(BASIC)
+  luminanceScore    Int               @default(0)  // 光芒值
+  isHelper          Boolean           @default(false) // "愿意帮助" toggle
+  communityCode     String?
+  deviceToken       String?           // Push notification token
+  lastLatitude      Float?
+  lastLongitude     Float?
+  lastLocationAt    DateTime?
+  bannedAt          DateTime?         // null = not banned
+  bannedReason      String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  // Relations
+  helpRequestsMade     HelpRequest[]       @relation("Requester")
+  helpRequestsAccepted HelpRequest[]       @relation("Helper")
+  emergencyContacts    EmergencyContact[]
+  evidenceRecords      EvidenceRecord[]
+  auditLogs            AuditLog[]          @relation("AuditActor")
+  complaints           Complaint[]         @relation("Complainant")
+  complaintsReceived   Complaint[]         @relation("Respondent")
+  guarantor            User?               @relation("Guarantee", fields: [guarantorId], references: [id])
+  guarantorId          String?
+  guaranteed           User[]              @relation("Guarantee")
+
+  @@index([lastLatitude, lastLongitude])
+  @@index([communityCode])
+  @@index([isHelper])
+}
+
+model EmergencyContact {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String
+  relation  String?  // e.g., "mother", "friend"
+  priority  Int      @default(0) // 0 = highest priority
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ─── Help Requests (Unified Event Model) ──────────────────────────────────────
+
+enum RequestType {
+  MATERIAL    // 物资应急
+  COMPANION   // 人身陪伴
+  SOS         // 紧急求助
+}
+
+enum RequestStatus {
+  PENDING     // Waiting for helper
+  ACCEPTED    // Helper accepted
+  IN_PROGRESS // Active session (navigation/companion/sos)
+  COMPLETED   // Successfully completed
+  CANCELLED   // Cancelled by either party
+  EXPIRED     // No response within timeout
+}
+
+enum MaterialType {
+  SANITARY_PAD
+  TISSUE
+  MEDICINE
+  POWER_BANK
+  OTHER
+}
+
+model HelpRequest {
+  id          String        @id @default(cuid())
+  type        RequestType
+  status      RequestStatus @default(PENDING)
+
+  // Requester
+  requesterId String
+  requester   User          @relation("Requester", fields: [requesterId], references: [id])
+
+  // Helper (assigned after acceptance)
+  helperId    String?
+  helper      User?         @relation("Helper", fields: [helperId], references: [id])
+
+  // Location
+  latitude    Float
+  longitude   Float
+  address     String?
+
+  // Material-specific fields
+  materialType MaterialType?
+  materialNote String?
+
+  // Companion-specific fields
+  destinationLatitude  Float?
+  destinationLongitude Float?
+  destinationAddress   String?
+  departureTime        DateTime?
+  companionScene       String?   // "夜路同行", "车站接送", etc.
+
+  // SOS-specific fields
+  sosActive            Boolean   @default(false)
+  sosTriggeredAt       DateTime?
+
+  // Lifecycle
+  acceptedAt   DateTime?
+  completedAt  DateTime?
+  cancelledAt  DateTime?
+  cancelReason String?
+  expiresAt    DateTime?
+
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  // Relations
+  evidenceRecords EvidenceRecord[]
+  timelineEvents  TimelineEvent[]
+  complaints      Complaint[]
+
+  @@index([type, status])
+  @@index([latitude, longitude])
+  @@index([requesterId])
+  @@index([helperId])
+  @@index([createdAt])
+}
+
+// ─── Evidence System ──────────────────────────────────────────────────────────
+
+enum EvidenceType {
+  LOCATION_SNAPSHOT  // Single location capture
+  LOCATION_TRACK     // Continuous location trail
+  AUDIO_RECORDING    // Audio file
+  SCREENSHOT         // Periodic screenshot
+}
+
+model EvidenceRecord {
+  id            String       @id @default(cuid())
+  requestId     String
+  request       HelpRequest  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User         @relation(fields: [userId], references: [id])
+  type          EvidenceType
+
+  // Storage reference
+  storageKey    String?      // Key in object storage (for files)
+  sha256Hash    String?      // Integrity verification
+
+  // Encrypted location data (for location types)
+  encryptedData String?      // AES-256-GCM encrypted JSON
+
+  // Retention
+  retainUntil   DateTime
+  deletedAt     DateTime?
+
+  createdAt     DateTime     @default(now())
+
+  @@index([requestId])
+  @@index([retainUntil])
+}
+
+// ─── Timeline & Audit ─────────────────────────────────────────────────────────
+
+enum TimelineAction {
+  REQUEST_CREATED
+  REQUEST_PUSHED
+  HELPER_ACCEPTED
+  NAVIGATION_STARTED
+  LOCATION_SHARING_STARTED
+  RECORDING_STARTED
+  MATERIAL_DELIVERED
+  ARRIVAL_CONFIRMED
+  TIMEOUT_WARNING
+  SOS_TRIGGERED
+  SOS_BROADCAST_SENT
+  EMERGENCY_CONTACTS_NOTIFIED
+  EMERGENCY_SERVICES_DIALED
+  REQUEST_COMPLETED
+  REQUEST_CANCELLED
+  REQUEST_EXPIRED
+}
+
+model TimelineEvent {
+  id        String         @id @default(cuid())
+  requestId String
+  request   HelpRequest    @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  action    TimelineAction
+  actorId   String?        // null for system actions
+  metadata  Json?          // Additional context
+  createdAt DateTime       @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String
+  actor     User     @relation("AuditActor", fields: [actorId], references: [id])
+  action    String   // e.g., "evidence.decrypt", "user.ban"
+  target    String   // e.g., "evidence:abc123", "user:xyz"
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// ─── Complaints ───────────────────────────────────────────────────────────────
+
+enum ComplaintStatus {
+  PENDING
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+model Complaint {
+  id            String          @id @default(cuid())
+  requestId     String
+  request       HelpRequest     @relation(fields: [requestId], references: [id])
+  complainantId String
+  complainant   User            @relation("Complainant", fields: [complainantId], references: [id])
+  respondentId  String
+  respondent    User            @relation("Respondent", fields: [respondentId], references: [id])
+  reason        String
+  description   String?
+  status        ComplaintStatus @default(PENDING)
+  resolution    String?
+  resolvedAt    DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([requestId])
+  @@index([respondentId])
+  @@index([status])
+}
+
+// ─── Community Codes ──────────────────────────────────────────────────────────
+
+model CommunityCode {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String   // e.g., "北京大学", "某企业"
+  description String?
+  maxMembers  Int?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@index([code])
+}
